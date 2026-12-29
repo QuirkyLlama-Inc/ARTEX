@@ -3178,6 +3178,12 @@ func (s *Server) pgListModels(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, err.Error())
 		return
 	}
+	// An operator allowlist is the whole choice: offer it instead of the
+	// provider's catalog, which may list models the key cannot use.
+	if allowed := agent.AllowedModels(); allowed != nil {
+		writeJSON(w, 200, map[string]any{"ok": true, "models": allowed})
+		return
+	}
 	if strings.TrimSpace(req.Provider) == "bedrock-gateway" {
 		writeJSON(w, 200, map[string]any{"ok": false, "error": "enter the Bedrock model ID manually; this gateway has no model-list endpoint"})
 		return

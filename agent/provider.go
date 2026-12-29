@@ -21,6 +21,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -428,10 +429,45 @@ func sameOriginRedirect(req *http.Request, via []*http.Request) error {
 	return nil
 }
 
+// AllowedModelsEnv names the optional comma-separated list of model IDs ARTEX
+// may use. Empty: any model.
+const AllowedModelsEnv = "ARTEX_LLM_ALLOWED_MODELS"
+
+// AllowedModels returns the model IDs in ARTEX_LLM_ALLOWED_MODELS, in order and
+// without duplicates, or nil when it is unset. It is read on every call, not
+// at startup, and is not a secret, so the startup env scrub leaves it in place.
+func AllowedModels() []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, m := range strings.Split(os.Getenv(AllowedModelsEnv), ",") {
+		m = strings.TrimSpace(m)
+		if m != "" && !seen[m] {
+			seen[m] = true
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
+// checkModelAllowed refuses a model outside ARTEX_LLM_ALLOWED_MODELS. IDs match
+// exactly: gateways such as Bedrock treat them as case-sensitive.
+func checkModelAllowed(model string) error {
+	allowed := AllowedModels()
+	if allowed == nil || slices.Contains(allowed, model) {
+		return nil
+	}
+	return fmt.Errorf("model %q is not in %s (%s)", model, AllowedModelsEnv, strings.Join(allowed, ", "))
+}
+
 // NewProvider builds an llm.Provider from the config. When a rate is set, the
 // limiter lives on the single provider instance — so planner + all workers +
 // main agent (which share this provider) are bounded by one shared rate limit.
 func (c Config) NewProvider() (llm.Provider, error) {
+	// Every provider is built here (env, profiles, the connection test, the
+	// dreamer), so this one check bounds them all.
+	if err := checkModelAllowed(c.Model); err != nil {
+		return nil, err
+	}
 	sessionHeader := c.SessionHeaderKey
 	if c.Options != (llmpolicy.Options{}) {
 		sessionHeader = "" // Affinity owns the header only after explicit opt-in.
